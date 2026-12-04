@@ -10,10 +10,12 @@ import logging
 from typing import Callable
 from uuid import uuid4
 
+import aiohttp
+
 from paypayu import (
     OAuthFlow, PayPayAuthError, PayPayPaymentError, PayPayTemporaryHold,
-    manager, normalize_link, read_link, receive_payment, recheck_payment,
-    UUID_RE,
+    browser_headers, manager, normalize_link, receive_payment,
+    _get_link, UUID_RE,
 )
 
 
@@ -48,10 +50,9 @@ class PayPayWebClient:
                     'otp_prefix': result.otp_prefix, 'otp_reference_id': result.otp_reference_id,
                 }
                 return {'status': 'otp_required', 'otp_prefix': result.otp_prefix}
-            cookies = flow.session_cookies()
-            await manager.register_success(phone, password, client_uuid, result,
-                                           session_cookie=flow.authenticated_cookie(), cookies=cookies)
-            return {'status': 'logged_in', 'payment_ready': bool(cookies)}
+            cookie = flow.authenticated_cookie()
+            await manager.register_success(phone, password, client_uuid, result, session_cookie=cookie)
+            return {'status': 'logged_in', 'payment_ready': bool(cookie)}
         finally:
             if self._flow is not flow:
                 await flow.close()
@@ -67,11 +68,10 @@ class PayPayWebClient:
                                           challenge['otp_prefix'], challenge['otp_reference_id'])
             if result.kind != 'token':
                 raise PayPayAuthError('unexpected_otp_challenge')
-            cookies = flow.session_cookies()
+            cookie = flow.authenticated_cookie()
             await manager.register_success(challenge['phone'], challenge['password'],
-                                           challenge['uuid'], result,
-                                           session_cookie=flow.authenticated_cookie(), cookies=cookies)
-            return {'status': 'logged_in', 'payment_ready': bool(cookies)}
+                                           challenge['uuid'], result, session_cookie=cookie)
+            return {'status': 'logged_in', 'payment_ready': bool(cookie)}
         finally:
             await self.close()
 
@@ -92,22 +92,35 @@ class PayPayWebClient:
                 pass
 
     async def link_info(self, link: str) -> dict:
-        """Read the observed PayPay link JSON. Does not receive money.
-
-        Current PayPay requires login before the lookup; an expired session is
-        renewed once with the saved UUID.
-        """
-        if normalize_link(link) is None:
+        """Read the observed PayPay link JSON. Does not receive money."""
+        code = normalize_link(link)
+        if code is None:
             raise PayPayPaymentError('bad_link', 'Invalid PayPay link')
-        return await read_link(link)
+        try:
+            account = manager.payment_session_if_valid()
+        except PayPayAuthError:
+            account = None
+        if not account:
+            raise PayPayPaymentError('login_required', 'Authenticated cookie session unavailable')
+        referer = (
+            f'https://www.paypay.ne.jp/app/p2p/{code}'
+            f'?pid=SMS&link_key={code}'
+            '&af_dp=paypay%3A%2F%2Fpending%2Fdetail%3Fsource%3Dsns_link'
+        )
+        headers = browser_headers(referer)
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=25),
+            headers=headers, cookies={'token': account['session_cookie']},
+        ) as session:
+            body = await _get_link(session, code, account['uuid'])
+        return body
 
     async def accept_link(self, link: str, *, expected_amount: int, purchase_id: str) -> str:
         """Attempt one receive; returns ledger ID only on confirmed success.
 
         A 42007013-42007016 code raises PayPayTemporaryHold. If on_hold was
         registered, it automatically receives the customer-safe notice.
-        Never automatically retry an uncertain or temporarily held POST;
-        settle it later with recheck_payment().
+        Never automatically retry an uncertain or temporarily held POST.
         """
         try:
             return await receive_payment(link, expected_amount, purchase_id)
@@ -122,14 +135,6 @@ class PayPayWebClient:
                         'PayPay hold notice callback failed (no payment retry)'
                     )
             raise
-
-    async def recheck_payment(self, link: str, payment_id: str) -> str:
-        """Settle a held / uncertain payment without re-sending it.
-
-        Returns 'paid', 'pending' (hold not released yet) or 'gone'.
-        payment_id is PayPayTemporaryHold.payment_id (the ledger key).
-        """
-        return await recheck_payment(link, payment_id)
 
     async def close(self) -> None:
         flow, self._flow = self._flow, None
