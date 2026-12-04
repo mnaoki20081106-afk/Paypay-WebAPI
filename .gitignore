@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# ログイン情報（電話番号・パスワード・Cookie）。絶対にコミットしない
+paypay_sessions/
+paypay*.json
+session*.json
+paypay_data.json
+*.key
+*.enc
+data/
