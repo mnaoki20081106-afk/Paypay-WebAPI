@@ -26,11 +26,22 @@ z1（`paypayu.py` / `paypaython_web_mobile.py`）を、PayPay Web版 5.76.0（20
 - 保留（42007013〜42007016）→ `PayPayTemporaryHold`・`on_hold`・`HOLD_NOTICE`、台帳 `pending`
 - 応答消失は「結果不明」で再送しない
 
-### 確かめられていないこと
+### ログインCookie（調査済み・z1 のままで正しい）
 
-- **ログインCookie**: z1 は `token` という名前の Cookie 1個だけを保存・送信する。実アカウントでログインしていないので、
-  今もこれだけで足りるかは未確認。リンク照会が `link_http`（401）で失敗するならここが原因
-- 実際の受け取り（本物の送金リンク）は未実施。上の修正はサイトの JS と実測できた応答から判断した
+z1 は `token` という名前の Cookie 1個だけを保存・送信する。現行PayPayを調べた結果、これで正しい。
+
+| 調査 | 結果 |
+|---|---|
+| `GET /app/v1/getUserProfile` に Cookie 無し | `Access token not found` |
+| 同じく `token=ダミー` | `Cannot fetch data from UM`（値を受け取り検証しに行った） |
+| `access_token` / `accessToken` / `TOKEN` / `JSESSIONID` / `Authorization` ヘッダーにダミー | すべて `Access token not found`（読まれていない） |
+| ログアウト画面 `/app/account/logout` | `token` だけを削除する |
+| `JSESSIONID` | 未ログインにも毎回発行され、送り返しても毎回別の値に置き換わる（ログイン状態を保持しない） |
+| ログイン・API・ログアウトの処理サーバー | 同じ Express の中継サーバー（`x-powered-by: Express`） |
+| Web版 JS | 通常ログイン後はアクセストークンを保存も送信もしない（`Authorization` を付けるのは電話番号変更・外部連携だけ） |
+
+→ ブラウザがログイン状態になる手段は「ログインAPIの成功応答が `token` Cookie を発行する」しかなく、
+サーバーが認証に読むのも `token` だけ。
 
 ## 入れ方・テスト
 
