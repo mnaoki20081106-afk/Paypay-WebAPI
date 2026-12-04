@@ -9,3 +9,4 @@ paypay_data.json
 *.key
 *.enc
 data/
+dist/
