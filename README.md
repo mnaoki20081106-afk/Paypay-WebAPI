@@ -5,6 +5,14 @@ z1（`paypayu.py` / `paypaython_web_mobile.py`）を、PayPay Web版 5.76.0（20
 
 > 非公式。PayPay の利用規約は自分で確認すること。
 
+> **位置づけ: リファレンス専用。** 本番で動くのは Discord-Yui-Server の
+> TypeScript 実装 `apps/worker/src/vending-payments.ts`(= 正本 / canonical)。
+> 管理bot は Cloudflare Workers 上で動くため全体が TypeScript で、この Python は
+> bot のランタイム依存ではない。ここは「現行 PayPay Web の観測仕様」を記録し、
+> TS 実装の整合先として残す。PayPay が変わったら、まずここを更新し、同じ変更を
+> TS 実装へ移植して `apps/worker/test/money-integrity.test.mjs` で固定すること
+> (二重実装をドリフトさせない)。
+
 ## z1 から変えた所（`paypayu.py` のみ。`# [2026-12]` の印の所）
 
 | # | 場所 | z1 | 修正後 | 根拠（現行Web版） |
